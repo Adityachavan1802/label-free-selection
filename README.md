@@ -1,0 +1,124 @@
+# Label-free model selection under distribution shift
+
+**Question.** When the data a model sees changes after training, can *unlabeled* target data tell us
+whether a tabular foundation model (TabPFN) or a gradient-boosted tree model (CatBoost) will do better?
+
+**How success is measured.** For every scenario we know which model really wins (the *oracle*, needs
+target labels). A selection rule has to pick the winner without labels.
+*Selection regret* = oracle score − score of the model the rule picked (ROC-AUC points; lower is better).
+*Headroom* = regret of the best fixed rule ("always use model X"). If headroom is tiny there is nothing
+to select, and the project switches to its fallback topic.
+
+## Status (read this first)
+
+| Part | State |
+|---|---|
+| Scenario builder (4 shift types), signals, selection rules, scoring, run loop, analysis | written, 53 unit tests pass |
+| Label firewall (target labels invisible until scoring) | enforced by structure and by `tests/test_label_firewall.py` |
+| Offline pilot (`configs/pilot.yaml`) | runs end to end, 320 scenarios in about 4 minutes on 2 CPUs |
+| **Real TabPFN runs** | **not done.** The sandbox this was written in cannot download TabPFN's weights. `lfs/models.py::TabPFNModel` and `lfs/check_tabpfn.py` are written but have never been executed |
+| **Real shifted datasets** (TableShift, OpenML) | **not done.** Same reason. `datasets.py` has loaders (`openml:<id>`, `load_tableshift_pair`) that have never been run |
+| Dockerfile, GitHub Actions workflow | written, never run |
+
+The offline pilot replaces TabPFN with a **stand-in** (an RBF-SVM or a small neural net). Its results
+test the *code*. They say nothing about TabPFN, and every `report.md` carries a warning saying so.
+**The week-2 go/no-go decision must come from a real TabPFN run.**
+
+## Quick start
+
+```bash
+pip install -r requirements.txt          # or requirements-lock.txt for the exact tested versions
+pip install --no-deps -e .
+python -m pytest -q                      # 53 tests, about 10 s
+python -m lfs.run --config configs/pilot.yaml --limit 1     # ONE scenario end to end (~3 s)
+python -m lfs.run --config configs/pilot.yaml --n-jobs 2   # full offline pilot (~4 min)
+python -m lfs.analyze runs/pilot_offline                    # gate, rule table, plots, report.md
+```
+
+## Running the real thing (Colab GPU or your own machine)
+
+```python
+!git clone <your repo url> && cd label-free-selection
+!pip install -r requirements.txt -r requirements-tabpfn.txt
+!pip install --no-deps -e .
+!python -m lfs.check_tabpfn                       # must print OK before anything else
+!python -m lfs.run --config configs/real_tabpfn.yaml --n-jobs 1
+!python -m lfs.analyze runs/real_tabpfn
+```
+
+Then replace the synthetic datasets in `configs/real_tabpfn.yaml` with real tables (`openml:<data_id>`) and
+add TableShift tasks as natural shifts. Natural shifts go through `build_natural_scenario`
+in `lfs/scenarios.py` (already unit-testable with any two tables).
+
+## How one scenario flows
+
+```
+pool of rows ──► build_scenario ──► ScenarioInputs  (source rows + labels, source val split, target FEATURES only)
+                       │            TargetLabels    (sealed)
+                       ▼
+        fit CatBoost + TabPFN on source ──► predict target (features only)
+                       ▼
+        signals: PSI, MMD, domain-classifier AUC, entropy, confidence, disagreement, val AUC, ...
+                       ▼
+        selection rules pick "tfm" or "gbdt" from signals alone
+                       ▼
+        scoring.score_models opens the sealed labels ──► oracle, regret ──► one row in results.csv
+```
+
+Roles: `tfm` is the foundation-model slot (TabPFN in real runs), `gbdt` is the tree-model slot (CatBoost).
+Which model fills each slot is one line in the YAML config.
+
+## The label firewall
+
+* `ScenarioInputs` has no field that can hold target labels; they live in a separate `TargetLabels` object.
+* Only `scoring.score_models` calls `.reveal()`. `tests/test_label_firewall.py` swaps in a booby-trapped
+  labels object and checks that nothing opened it before scoring, that the scorer opened it exactly once,
+  that identical features with different target labels give identical signals and picks, and that no
+  signal or rule function accepts a label argument.
+* Selection rules may only read columns in `signals.SIGNAL_NAMES`; `selectors._check_features` refuses
+  anything else (for example an `auc_*` score column).
+* Learned rules (decision tree, logistic regression) are fitted on *training* scenarios, where target scores
+  are known by design, and are always scored on a **held-out dataset or held-out shift type**.
+
+## What is in the repo
+
+```
+configs/pilot.yaml            offline test, SVM stand-in for TabPFN
+configs/pilot_mlp.yaml        offline test, neural-net stand-in (CatBoost wins ~96%: the gate says NO-GO)
+configs/real_tabpfn.yaml      the real run
+lfs/datasets.py               offline pools + OpenML / TableShift loaders (loaders untested)
+lfs/scenarios.py              shift generators, label firewall
+lfs/models.py                 CatBoost, TabPFN, and the two flagged stand-ins
+lfs/signals.py                PSI, MMD, domain AUC, entropy, confidence, disagreement, ...
+lfs/selectors.py              the rule ladder (fixed, source-val, entropy, threshold, meta-learner)
+lfs/scoring.py                oracle, regret, headroom, flip rate, bootstrap CIs, held-out evaluation
+lfs/run.py                    the experiment loop (caches predictions, skips infeasible scenarios)
+lfs/analyze.py                gate, tables, plots, report.md
+lfs/check_tabpfn.py           smoke test for the real TabPFN
+tests/                        53 tests
+runs/<name>/                  results.csv, meta.json (library versions, stand-in flag), report.md, plots
+```
+
+The proposal sketched a `src/` folder; the package is named `lfs/` instead so `python -m lfs.run` works
+without path tricks. Same modules, same names.
+
+## Design decisions worth knowing
+
+* **The sample size is the number of scenarios, not rows.** Scenarios from one dataset are not independent,
+  so confidence intervals resample whole datasets (wide with few datasets; that is the honest answer).
+* **Concept shift here is synthetic** (labels flipped inside a region of feature space). Base main claims on
+  real shifts once they are in.
+* **Cached predictions** are keyed on config, wrapper code version and library versions, so a code change
+  never silently reuses old predictions.
+* **Infeasible scenarios** (a small pool cannot supply 20 rows of each class) are skipped and listed in
+  `skipped.csv` rather than crashing the run.
+* **PSI/MMD/domain AUC detect that data changed, not that a model got worse.** Whether they predict the
+  gap is exactly what `signal_correlations.csv` measures.
+
+## Next steps (maps to the proposal's timeline)
+
+1. Run `check_tabpfn`, then `real_tabpfn.yaml`, then `analyze`. Bring the gate numbers (flip rate, headroom) to your guide.
+2. Agree the gate thresholds with the guide (the defaults 20% flips and 0.01 AUC are placeholders).
+3. Swap in real OpenML tables and TableShift tasks; keep a few datasets and one shift type fully held out.
+4. If go: add the label-shift-corrected signals and widen the model pool (XGBoost, TabICL).
+5. If no-go: widen the model pool once; otherwise switch to the fallback topic.

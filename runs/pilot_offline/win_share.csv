@@ -1,0 +1,9 @@
+dataset,concept,covariate,label,none,all_shifts
+breast_cancer,0.5,1.0,0.8333333333333334,1.0,0.8
+digits_even_odd,0.8333333333333334,0.5833333333333334,0.8333333333333334,0.5,0.725
+hastie,1.0,1.0,1.0,1.0,1.0
+syn_axis_rules,0.0,0.0,0.0,0.0,0.0
+syn_friedman,0.0,0.0,0.0,0.0,0.0
+syn_junk_feats,0.0,0.0,0.0,0.0,0.0
+syn_linear,0.0,0.0,0.0,0.0,0.0
+syn_noisy,0.0,0.0,0.0,0.0,0.0

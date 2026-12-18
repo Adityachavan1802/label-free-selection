@@ -1,0 +1,203 @@
+"""The experiment loop.
+
+    python -m lfs.run --config configs/pilot.yaml                # offline pipeline test
+    python -m lfs.run --config configs/pilot.yaml --limit 1      # ONE scenario end to end
+    python -m lfs.run --config configs/pilot.yaml --n-jobs 2
+
+Per scenario: build -> fit both models on source -> predict target (no labels) -> signals
+-> stateless selection rules -> score (the only step that opens target labels) -> one CSV row.
+Target-probability predictions are cached in <out>/preds/ so a re-run skips refitting.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import platform
+import re
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import yaml
+from joblib import Parallel, delayed
+
+from . import GBDT, ROLES, TFM
+from .datasets import load_pool
+from .models import MODEL_CODE_VERSION, MODEL_REGISTRY, make_model
+from .scenarios import build_scenario
+from .scoring import add_oracle_and_regret, score_models
+from .selectors import RandomSelector, stateless_selectors
+from .signals import extract_signals
+
+
+def expand_scenarios(cfg):
+    """Cross product: dataset x (shift type, severity) x seed."""
+    out = []
+    for ds in cfg["datasets"]:
+        for shift, severities in cfg["shifts"].items():
+            for sev in severities:
+                for seed in cfg["seeds"]:
+                    out.append((ds, shift, float(sev), int(seed)))
+    return out
+
+
+def _safe(name):
+    return re.sub(r"[^A-Za-z0-9_.-]+", "_", name)
+
+
+def _cache_key(cfg):
+    """Cached predictions are reused only if the config, wrapper code and library versions all match."""
+    import importlib.metadata as md
+
+    def ver(p):
+        try:
+            return md.version(p)
+        except md.PackageNotFoundError:
+            return None
+
+    parts = {k: cfg.get(k) for k in ("backend", "catboost", "tfm_params", "sizes")}
+    parts["code"] = MODEL_CODE_VERSION
+    parts["libs"] = {p: ver(p) for p in ("scikit-learn", "catboost", "tabpfn", "numpy")}
+    return hashlib.md5(json.dumps(parts, sort_keys=True).encode()).hexdigest()[:8]
+
+
+def _fit_predict(inputs, cfg, cache_file):
+    """Fit both models on source, return target and source-validation probabilities."""
+    if cache_file is not None and cache_file.exists():
+        z = np.load(cache_file)
+        return ({TFM: z["t_tfm"], GBDT: z["t_gbdt"]}, {TFM: z["v_tfm"], GBDT: z["v_gbdt"]}, 0.0, 0.0, True)
+    models = {
+        TFM: make_model(cfg["backend"][TFM], seed=inputs.seed, **(cfg.get("tfm_params") or {})),
+        GBDT: make_model(cfg["backend"][GBDT], seed=inputs.seed, **(cfg.get("catboost") or {})),
+    }
+    target_probs, val_probs, fit_time = {}, {}, {}
+    for role, m in models.items():
+        t0 = time.perf_counter()
+        m.fit(inputs.train_X, inputs.train_y)
+        target_probs[role] = m.predict_proba(inputs.target_X)  # features only: no labels exist here
+        val_probs[role] = m.predict_proba(inputs.val_X)
+        fit_time[role] = time.perf_counter() - t0
+    if cache_file is not None:
+        np.savez_compressed(cache_file, t_tfm=target_probs[TFM], t_gbdt=target_probs[GBDT],
+                            v_tfm=val_probs[TFM], v_gbdt=val_probs[GBDT])
+    return target_probs, val_probs, fit_time[TFM], fit_time[GBDT], False
+
+
+def run_one(spec, cfg, preds_dir):
+    dataset, shift, severity, seed = spec
+    X, y = load_pool(dataset)
+    sizes = cfg.get("sizes", {})
+    try:
+        inputs, sealed_labels = build_scenario(
+            X, y, dataset, shift, severity, seed,
+            n_source=sizes.get("n_source", 1000), n_target=sizes.get("n_target", 1000),
+        )
+    except ValueError as err:  # e.g. a small pool cannot supply enough rows of both classes
+        return {"skipped": True, "scenario_id": f"{dataset}|{shift}|{severity:g}|seed{seed}", "reason": str(err)}
+    cache_file = None
+    if preds_dir is not None:
+        cache_file = preds_dir / f"{_safe(inputs.scenario_id)}_{_cache_key(cfg)}.npz"
+    t_probs, v_probs, fit_tfm, fit_gbdt, cached = _fit_predict(inputs, cfg, cache_file)
+
+    sig_cfg = cfg.get("signals", {})
+    signals, timing = extract_signals(inputs, t_probs, v_probs,
+                                      mmd_max_n=sig_cfg.get("mmd_max_n", 500),
+                                      domain_max_n=sig_cfg.get("domain_max_n", 1000))
+
+    row = {
+        "scenario_id": inputs.scenario_id, "dataset": dataset, "shift_type": shift,
+        "severity": severity, "seed": seed,
+        "n_train": len(inputs.train_y), "n_target": len(inputs.target_X),
+        **signals,
+        **{f"t_{k}": v for k, v in timing.items()},
+        "fit_s_tfm": fit_tfm, "fit_s_gbdt": fit_gbdt, "preds_cached": cached,
+    }
+
+    # Selection happens BEFORE scoring, from signals alone.
+    sig_df = pd.DataFrame([signals])
+    for rule in stateless_selectors():
+        row[f"pick_{rule.name}"] = rule.pick_df(sig_df)[0]
+
+    # Scoring: the only place the sealed target labels are opened.
+    scores = score_models(t_probs, sealed_labels)
+    row["auc_tfm"], row["auc_gbdt"] = scores[TFM], scores[GBDT]
+    return row
+
+
+def run(cfg, out_dir, limit=None, n_jobs=1):
+    out_dir = Path(out_dir)
+    preds_dir = out_dir / "preds"
+    preds_dir.mkdir(parents=True, exist_ok=True)
+    specs = expand_scenarios(cfg)
+    if limit:
+        specs = specs[:limit]
+    t0 = time.perf_counter()
+    if n_jobs == 1:
+        rows = []
+        for i, s in enumerate(specs, 1):
+            rows.append(run_one(s, cfg, preds_dir))
+            if i % 10 == 0 or i == len(specs):
+                print(f"  {i}/{len(specs)} scenarios  ({time.perf_counter() - t0:.0f}s)", flush=True)
+    else:
+        rows = Parallel(n_jobs=n_jobs, verbose=5)(delayed(run_one)(s, cfg, preds_dir) for s in specs)
+    skipped = [r for r in rows if r.get("skipped")]
+    rows = [r for r in rows if not r.get("skipped")]
+    if skipped:
+        print(f"skipped {len(skipped)} infeasible scenarios (see skipped.csv)")
+        pd.DataFrame(skipped).to_csv(out_dir / "skipped.csv", index=False)
+    if not rows:
+        print("no feasible scenarios; nothing to score")
+        write_meta(cfg, out_dir, 0, time.perf_counter() - t0)
+        return pd.DataFrame()
+    df = pd.DataFrame(rows)
+    # Random must be drawn over the whole table: drawn one row at a time with a fixed seed it
+    # returns the same coin flip every time (it was silently 'always gbdt' before this fix).
+    df["pick_random"] = RandomSelector(0).pick_df(df)
+    rules = [r.name for r in stateless_selectors()]
+    df = add_oracle_and_regret(df, rules)
+    df.to_csv(out_dir / "results.csv", index=False)
+    write_meta(cfg, out_dir, len(df), time.perf_counter() - t0)
+    return df
+
+
+def write_meta(cfg, out_dir, n, seconds):
+    import importlib.metadata as md
+
+    def ver(p):
+        try:
+            return md.version(p)
+        except md.PackageNotFoundError:
+            return None
+
+    standin = any(MODEL_REGISTRY[cfg["backend"][r]].is_standin for r in ROLES)
+    meta = {
+        "run_name": cfg.get("run_name"), "n_scenarios": n, "seconds": round(seconds, 1),
+        "backend": cfg["backend"], "standin": standin,
+        "standin_warning": ("A stand-in model replaced TabPFN. Results validate the pipeline only; "
+                            "they say nothing about TabPFN.") if standin else None,
+        "python": platform.python_version(),
+        "libraries": {p: ver(p) for p in ("numpy", "pandas", "scikit-learn", "scipy", "catboost", "tabpfn", "torch")},
+        "config": cfg,
+    }
+    (Path(out_dir) / "meta.json").write_text(json.dumps(meta, indent=2, default=str))
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--config", required=True)
+    ap.add_argument("--out", default=None, help="output folder (default runs/<run_name>)")
+    ap.add_argument("--limit", type=int, default=None, help="only run the first N scenarios")
+    ap.add_argument("--n-jobs", type=int, default=1)
+    args = ap.parse_args(argv)
+    cfg = yaml.safe_load(Path(args.config).read_text())
+    out = args.out or f"runs/{cfg['run_name']}"
+    df = run(cfg, out, limit=args.limit, n_jobs=args.n_jobs)
+    print(f"wrote {out}/results.csv  ({len(df)} scenarios)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

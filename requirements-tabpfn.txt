@@ -1,0 +1,5 @@
+# Only needed for the real TabPFN runs (Colab GPU or your own machine).
+# NOT tested in the sandbox where the pipeline was written: it cannot download
+# the TabPFN weights. Pin whatever version you actually run and keep it in runs/*/meta.json.
+torch
+tabpfn

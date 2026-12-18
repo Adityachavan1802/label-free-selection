@@ -1,0 +1,16 @@
+# OFFLINE PIPELINE TEST #1. The "tfm" slot is a small neural net, NOT TabPFN. In this run CatBoost wins
+# ~96% of scenarios, so the go/no-go gate correctly says NO-GO. See pilot.yaml for the second stand-in.
+run_name: pilot_offline_mlp
+backend:
+  tfm: mlp_standin
+  gbdt: catboost
+catboost: {iterations: 200, depth: 6, learning_rate: 0.1}
+sizes: {n_source: 1000, n_target: 1000}
+signals: {mmd_max_n: 500, domain_max_n: 1000}
+datasets: [syn_linear, syn_axis_rules, syn_friedman, syn_noisy, syn_junk_feats, hastie, digits_even_odd, breast_cancer]
+shifts:
+  none: [0]
+  covariate: [0.5, 1.0, 2.0]
+  label: [0.5, 1.0, 2.0]
+  concept: [0.1, 0.2, 0.4]
+seeds: [0, 1, 2, 3]

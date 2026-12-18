@@ -1,0 +1,18 @@
+# REAL TABLES + REAL TabPFN. Shifts are still generated (covariate, label, concept) on top of
+# real data; natural shifts (TableShift) come later. Edit the id list to the tables that
+# `python -m lfs.check_datasets` reported as usable.
+run_name: real_openml
+backend:
+  tfm: tabpfn
+  gbdt: catboost
+tfm_params: {device: auto, max_train_rows: 10000}
+catboost: {iterations: 300, depth: 6, learning_rate: 0.1}
+sizes: {n_source: 2000, n_target: 2000}
+signals: {mmd_max_n: 500, domain_max_n: 1000}
+datasets: ["openml:1590", "openml:1461", "openml:1489", "openml:44", "openml:1471", "openml:4534"]
+shifts:
+  none: [0]
+  covariate: [0.5, 1.0, 2.0]
+  label: [0.5, 1.0, 2.0]
+  concept: [0.1, 0.2, 0.4]
+seeds: [0, 1, 2]

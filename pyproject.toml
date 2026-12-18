@@ -1,0 +1,12 @@
+[project]
+name = "label-free-selection"
+version = "0.1.0"
+description = "Label-free model selection under distribution shift: TabPFN vs CatBoost"
+requires-python = ">=3.12"
+
+[tool.setuptools]
+packages = ["lfs"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
