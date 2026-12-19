@@ -1,0 +1,81 @@
+{
+  "run_name": "real_tabpfn",
+  "n_scenarios": 320,
+  "seconds": 1513.2,
+  "backend": {
+    "tfm": "tabpfn",
+    "gbdt": "catboost"
+  },
+  "standin": false,
+  "standin_warning": null,
+  "python": "3.13.16",
+  "libraries": {
+    "numpy": "2.4.6",
+    "pandas": "2.2.3",
+    "scikit-learn": "1.6.1",
+    "scipy": "1.16.3",
+    "catboost": "1.2.10",
+    "tabpfn": "10.3.0",
+    "torch": "2.14.1+cu130"
+  },
+  "config": {
+    "run_name": "real_tabpfn",
+    "backend": {
+      "tfm": "tabpfn",
+      "gbdt": "catboost"
+    },
+    "tfm_params": {
+      "device": "auto",
+      "max_train_rows": 10000
+    },
+    "catboost": {
+      "iterations": 300,
+      "depth": 6,
+      "learning_rate": 0.1
+    },
+    "sizes": {
+      "n_source": 1000,
+      "n_target": 1000
+    },
+    "signals": {
+      "mmd_max_n": 500,
+      "domain_max_n": 1000
+    },
+    "datasets": [
+      "syn_linear",
+      "syn_axis_rules",
+      "syn_friedman",
+      "syn_noisy",
+      "syn_junk_feats",
+      "hastie",
+      "digits_even_odd",
+      "breast_cancer"
+    ],
+    "shifts": {
+      "none": [
+        0
+      ],
+      "covariate": [
+        0.5,
+        1.0,
+        2.0
+      ],
+      "label": [
+        0.5,
+        1.0,
+        2.0
+      ],
+      "concept": [
+        0.1,
+        0.2,
+        0.4
+      ]
+    },
+    "seeds": [
+      0,
+      1,
+      2,
+      3
+    ]
+  }
+}

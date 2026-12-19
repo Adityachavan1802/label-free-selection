@@ -1,0 +1,12 @@
+{
+  "flip_rate": 0.05555555555555555,
+  "flip_rate_margin_0.01": 0.0,
+  "headroom_auc": 0.00024017392342465043,
+  "best_fixed_rule": "always_tfm",
+  "within_dataset_flip_rate": 0.05555555555555555,
+  "headroom_within_dataset_auc": 0.00024017392342465043,
+  "min_flip": 0.2,
+  "min_headroom": 0.01,
+  "go": false,
+  "n_scenarios": 108
+}
