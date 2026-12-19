@@ -1,0 +1,12 @@
+# DIAGNOSIS, learning curve. No shift, only the four tables big enough to supply 4,000 training rows.
+# The script runs this once per training size (--n-source 250 ... 4000).
+run_name: diag_curve
+backend: {tfm: tabpfn, gbdt: catboost}
+tfm_params: {device: auto, max_train_rows: 10000}
+gbdt_params: {iterations: 300, depth: 6, learning_rate: 0.1}
+sizes: {n_source: 1000, n_target: 2000}
+signals: {mmd_max_n: 500, domain_max_n: 1000}
+datasets: ["openml:1590", "openml:1461", "openml:1471", "openml:4534"]
+shifts:
+  none: [0]
+seeds: [0, 1, 2]

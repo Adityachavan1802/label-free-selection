@@ -12,15 +12,30 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 from scipy.stats import spearmanr
-from sklearn.metrics import roc_auc_score
+from sklearn.metrics import accuracy_score, log_loss, roc_auc_score
 
 from . import GBDT, TFM
 
 
-def score_models(target_probs, labels):
-    """ROC-AUC of each model on the target. The one place target labels are revealed."""
+def score_all(target_probs, labels):
+    """ROC-AUC, log-loss and accuracy of each model on the target.
+
+    This is the one place target labels are revealed (once). Returns {"auc": {...}, "logloss": {...},
+    "acc": {...}}, each keyed by role. Log-loss is lower-is-better; the others higher-is-better.
+    """
     y = labels.reveal()
-    return {role: float(roc_auc_score(y, p)) for role, p in target_probs.items()}
+    out = {"auc": {}, "logloss": {}, "acc": {}}
+    for role, p in target_probs.items():
+        p = np.clip(np.asarray(p, dtype=float), 1e-6, 1 - 1e-6)
+        out["auc"][role] = float(roc_auc_score(y, p))
+        out["logloss"][role] = float(log_loss(y, p, labels=[0, 1]))
+        out["acc"][role] = float(accuracy_score(y, p > 0.5))
+    return out
+
+
+def score_models(target_probs, labels):
+    """ROC-AUC of each model on the target (opens the labels through score_all)."""
+    return score_all(target_probs, labels)["auc"]
 
 
 def add_oracle_and_regret(df, rules):

@@ -1,0 +1,14 @@
+# DIAGNOSIS, run 2 of 4. Same scenarios, CatBoost tuned harder (more trees, deeper, lower learning rate).
+run_name: diag_catboost_tuned
+backend: {tfm: tabpfn, gbdt: catboost}
+tfm_params: {device: auto, max_train_rows: 10000}
+gbdt_params: {iterations: 800, depth: 8, learning_rate: 0.05, l2_leaf_reg: 3}
+sizes: {n_source: 2000, n_target: 2000}
+signals: {mmd_max_n: 500, domain_max_n: 1000}
+datasets: ["openml:1590", "openml:1461", "openml:1489", "openml:44", "openml:1471", "openml:4534"]
+shifts:
+  none: [0]
+  covariate: [1.0, 2.0]
+  label: [1.0, 2.0]
+  concept: [0.2, 0.4]
+seeds: [0, 1, 2]

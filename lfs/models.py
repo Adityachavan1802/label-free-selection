@@ -31,8 +31,8 @@ class BinaryModel:
 class CatBoostModel(BinaryModel):
     name = "catboost"
 
-    def __init__(self, iterations=300, depth=6, learning_rate=0.1, seed=0, thread_count=1):
-        self.params = dict(iterations=iterations, depth=depth, learning_rate=learning_rate)
+    def __init__(self, iterations=300, depth=6, learning_rate=0.1, l2_leaf_reg=3.0, seed=0, thread_count=1):
+        self.params = dict(iterations=iterations, depth=depth, learning_rate=learning_rate, l2_leaf_reg=l2_leaf_reg)
         self.seed = seed
         self.thread_count = thread_count
         self.model = None
@@ -125,6 +125,50 @@ class SVMStandIn(BinaryModel):
         return self.model.predict_proba(np.asarray(X, dtype=float))[:, 1]
 
 
+class RandomForestModel(BinaryModel):
+    """Random forest. Used to test whether a wider model pool creates headroom."""
+
+    name = "random_forest"
+
+    def __init__(self, n_estimators=500, min_samples_leaf=1, seed=0, n_jobs=-1):
+        self.params = dict(n_estimators=n_estimators, min_samples_leaf=min_samples_leaf, n_jobs=n_jobs)
+        self.seed = seed
+        self.model = None
+
+    def fit(self, X, y):
+        from sklearn.ensemble import RandomForestClassifier
+
+        self.model = RandomForestClassifier(random_state=self.seed, **self.params)
+        self.model.fit(np.asarray(X, dtype=float), np.asarray(y, dtype=int))
+        return self
+
+    def predict_proba(self, X):
+        return self.model.predict_proba(np.asarray(X, dtype=float))[:, 1]
+
+
+class LogRegModel(BinaryModel):
+    """Plain logistic regression on standardised features: a simple, shift-robust-ish baseline."""
+
+    name = "logreg"
+
+    def __init__(self, C=1.0, seed=0):
+        self.C = C
+        self.seed = seed
+        self.model = None
+
+    def fit(self, X, y):
+        from sklearn.linear_model import LogisticRegression
+        from sklearn.pipeline import make_pipeline
+        from sklearn.preprocessing import StandardScaler
+
+        self.model = make_pipeline(StandardScaler(), LogisticRegression(C=self.C, max_iter=2000, random_state=self.seed))
+        self.model.fit(np.asarray(X, dtype=float), np.asarray(y, dtype=int))
+        return self
+
+    def predict_proba(self, X):
+        return self.model.predict_proba(np.asarray(X, dtype=float))[:, 1]
+
+
 class TabPFNModel(BinaryModel):
     """Real TabPFN. Needs `pip install tabpfn torch` and the model weights.
 
@@ -163,12 +207,14 @@ class TabPFNModel(BinaryModel):
 
 
 # Bump this whenever a wrapper's behaviour changes, so cached predictions from the old code are not reused.
-MODEL_CODE_VERSION = 2
+MODEL_CODE_VERSION = 3
 
 MODEL_REGISTRY = {
     "catboost": CatBoostModel,
     "mlp_standin": MLPStandIn,
     "svm_standin": SVMStandIn,
+    "random_forest": RandomForestModel,
+    "logreg": LogRegModel,
     "tabpfn": TabPFNModel,
 }
 

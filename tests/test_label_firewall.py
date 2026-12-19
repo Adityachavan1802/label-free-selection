@@ -59,7 +59,7 @@ def test_labels_are_untouched_until_scoring(monkeypatch, tiny_cfg):
     row = run_mod.run_one(("syn_linear", "covariate", 1.0, 0), tiny_cfg, preds_dir=None)
 
     assert seen_before_scoring == [[]]  # nothing had opened the labels when signals were computed
-    assert BoobyTrappedLabels.opened_by == ["score_models"]  # opened once, by the scorer only
+    assert BoobyTrappedLabels.opened_by == ["score_all"]  # opened once, by the scorer only
     assert row["pick_lower_entropy"] in ("tfm", "gbdt")
 
 

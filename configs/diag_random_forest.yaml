@@ -1,0 +1,14 @@
+# DIAGNOSIS, run 3 of 4. Same scenarios, a random forest in the tree-model slot.
+run_name: diag_random_forest
+backend: {tfm: tabpfn, gbdt: random_forest}
+tfm_params: {device: auto, max_train_rows: 10000}
+gbdt_params: {n_estimators: 500, min_samples_leaf: 1}
+sizes: {n_source: 2000, n_target: 2000}
+signals: {mmd_max_n: 500, domain_max_n: 1000}
+datasets: ["openml:1590", "openml:1461", "openml:1489", "openml:44", "openml:1471", "openml:4534"]
+shifts:
+  none: [0]
+  covariate: [1.0, 2.0]
+  label: [1.0, 2.0]
+  concept: [0.2, 0.4]
+seeds: [0, 1, 2]

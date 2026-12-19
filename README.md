@@ -13,7 +13,7 @@ to select, and the project switches to its fallback topic.
 
 | Part | State |
 |---|---|
-| Scenario builder (4 shift types), signals, selection rules, scoring, run loop, analysis | written, 53 unit tests pass |
+| Scenario builder (4 shift types), signals, selection rules, scoring, run loop, analysis | written, 63 unit tests pass |
 | Label firewall (target labels invisible until scoring) | enforced by structure and by `tests/test_label_firewall.py` |
 | Offline pilot (`configs/pilot.yaml`) | runs end to end, 320 scenarios in about 4 minutes on 2 CPUs |
 | **Real TabPFN runs** | **not done.** The sandbox this was written in cannot download TabPFN's weights. `lfs/models.py::TabPFNModel` and `lfs/check_tabpfn.py` are written but have never been executed |
@@ -29,7 +29,7 @@ test the *code*. They say nothing about TabPFN, and every `report.md` carries a 
 ```bash
 pip install -r requirements.txt          # or requirements-lock.txt for the exact tested versions
 pip install --no-deps -e .
-python -m pytest -q                      # 53 tests, about 10 s
+python -m pytest -q                      # 63 tests, about 35 s
 python -m lfs.run --config configs/pilot.yaml --limit 1     # ONE scenario end to end (~3 s)
 python -m lfs.run --config configs/pilot.yaml --n-jobs 2   # full offline pilot (~4 min)
 python -m lfs.analyze runs/pilot_offline                    # gate, rule table, plots, report.md
@@ -95,12 +95,30 @@ lfs/scoring.py                oracle, regret, headroom, flip rate, bootstrap CIs
 lfs/run.py                    the experiment loop (caches predictions, skips infeasible scenarios)
 lfs/analyze.py                gate, tables, plots, report.md
 lfs/check_tabpfn.py           smoke test for the real TabPFN
-tests/                        53 tests
+tests/                        63 tests
 runs/<name>/                  results.csv, meta.json (library versions, stand-in flag), report.md, plots
 ```
 
 The proposal sketched a `src/` folder; the package is named `lfs/` instead so `python -m lfs.run` works
 without path tricks. Same modules, same names.
+
+## Why did selection fail? (diagnosis tools)
+
+The real runs say one model (TabPFN) wins almost every scenario, so there is nothing to select. `lfs/diagnose.py`
+tests seven possible reasons, each with its own number:
+
+| Reason tested | Command | Needs GPU |
+|---|---|---|
+| 1 Shifts too mild to hurt either model | `python -m lfs.diagnose existing runs/<a> runs/<b>` | no |
+| 2 Shifts do not reorder the models (source validation already picks the winner) | same | no |
+| 3 Flips are within seed-to-seed noise | same | no |
+| 4 Table-size regime (where does CatBoost catch up?) | `python -m lfs.diagnose curve runs/curve/n_*` | yes |
+| 5 CatBoost was under-tuned | `python -m lfs.diagnose pool runs/pool/*` | yes |
+| 6 Model pool too narrow (add random forest, logistic regression) | same | yes |
+| 7 ROC-AUC is the wrong yardstick (log-loss, accuracy) | `existing` on a run made with this version | yes |
+
+Items 4-7 are produced by one script: `bash scripts/run_diagnostics.sh <output folder>` (about an hour on a Colab T4;
+safe to re-run after a disconnect because predictions are cached). Results land in `<output folder>/diagnosis/`.
 
 ## Design decisions worth knowing
 
